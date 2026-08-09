@@ -81,7 +81,11 @@ export function MapView() {
     if (!game || !svg) return
     Object.values(game.territories).forEach(t => {
       const color = NATION_COLORS[t.owner] ?? NATION_COLORS['Neutral']
-      svg.querySelectorAll<SVGElement>(`[data-id="${t.id}"]`).forEach(el => { el.style.fill = color })
+      svg.querySelectorAll<SVGElement>(`[data-id="${t.id}"]`).forEach(el => {
+        el.style.fill = color
+        // Underlay copies are expanded via a same-colour stroke — keep it in sync.
+        if (el.classList.contains('underlay')) el.style.stroke = color
+      })
     })
     svg.querySelectorAll('.selected').forEach(el => el.classList.remove('selected'))
     if (selectedZoneId) svg.querySelector(`#${selectedZoneId}`)?.classList.add('selected')

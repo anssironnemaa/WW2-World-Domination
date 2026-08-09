@@ -56,7 +56,11 @@ export function WarRoomPanel({ onClose }: { onClose: () => void }) {
       const color = NATION_COLORS[owner as Nation] ?? NATION_COLORS['Neutral']
       const changed = prev && prev.ownership[tid] && prev.ownership[tid] !== owner
       svg.querySelectorAll<SVGElement>(`[data-id="${tid}"]`).forEach(el => {
-        el.style.fill = color; el.style.stroke = changed ? '#ffe066' : '#0a0a0a'; el.style.strokeWidth = changed ? '2' : '0.7'
+        el.style.fill = color
+        // Underlay copies close the gaps between territories — their stroke IS
+        // their expansion, so it must stay the fill colour, never the border.
+        if (el.classList.contains('underlay')) { el.style.stroke = color; return }
+        el.style.stroke = changed ? '#ffe066' : '#0a0a0a'; el.style.strokeWidth = changed ? '2' : '0.7'
       })
       if (changed) {
         const a = anchor(tid); if (!a) continue
