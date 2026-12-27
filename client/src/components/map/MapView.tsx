@@ -14,6 +14,7 @@ import { TechPanel } from '../tech/TechPanel'
 import { GameMenu } from '../menu/GameMenu'
 import { ZoomControls } from '../common/ZoomControls'
 import { UNIT_TYPES } from '../../data/units'
+import { paintOwnership, outlineZone } from './paint-map'
 import type { GameState, Nation } from '../../data/types'
 
 const NATIONS: Nation[] = ['Germany', 'USSR', 'UK', 'USA', 'Japan', 'France', 'Italy']
@@ -36,6 +37,9 @@ export function MapView() {
   const LABEL_ZOOM_CAP = 4
   const [zoom, setZoom] = useState(1)
   const labelScale = Math.min(1, LABEL_ZOOM_CAP / zoom)
+  // Zoomed out, only the big names and per-power unit totals fit; the rest
+  // appears as you zoom in.
+  const detail = zoom >= 1.7 ? 'near' : 'far'
   const [showStats, setShowStats] = useState(false)
   const [showEvents, setShowEvents] = useState(false)
   const [showWarRoom, setShowWarRoom] = useState(false)
@@ -54,6 +58,9 @@ export function MapView() {
   useEffect(() => {
     fetch('/worldmap.svg').then(r => r.text()).then(setSvgContent)
   }, [])
+
+  // A stable object: React re-parses the whole SVG whenever this identity changes.
+  const svgHtml = useMemo(() => ({ __html: svgContent ?? '' }), [svgContent])
 
   // Parse the baked anchor coordinates once, for the React overlay.
   useEffect(() => {
@@ -79,16 +86,8 @@ export function MapView() {
   useLayoutEffect(() => {
     const svg = mapRef.current?.querySelector<SVGSVGElement>('#ww2-map')
     if (!game || !svg) return
-    Object.values(game.territories).forEach(t => {
-      const color = NATION_COLORS[t.owner] ?? NATION_COLORS['Neutral']
-      svg.querySelectorAll<SVGElement>(`[data-id="${t.id}"]`).forEach(el => {
-        el.style.fill = color
-        // Underlay copies are expanded via a same-colour stroke — keep it in sync.
-        if (el.classList.contains('underlay')) el.style.stroke = color
-      })
-    })
-    svg.querySelectorAll('.selected').forEach(el => el.classList.remove('selected'))
-    if (selectedZoneId) svg.querySelector(`#${selectedZoneId}`)?.classList.add('selected')
+    paintOwnership(svg, id => game.territories[id]?.owner)
+    outlineZone(svg, selectedZoneId)
   }, [game, selectedZoneId, svgContent])
 
   const selectedTerritory = selectedZoneId && game ? game.territories[selectedZoneId] ?? null : null
@@ -123,20 +122,19 @@ export function MapView() {
                   contentStyle={{ width: '100%', height: '100%' }}
                 >
                   {svgContent ? (
-                    <div ref={mapRef} onClick={onMapClick} style={{ position: 'relative', width: '100%', height: '100%', ['--lscale' as string]: labelScale }}>
+                    <div ref={mapRef} data-detail={detail} onClick={onMapClick} style={{ position: 'relative', width: '100%', height: '100%', ['--lscale' as string]: labelScale }}>
                       {/* Keep map labels (country/sea/VC names) a constant screen size when zoomed in */}
                       <style>{`
                         #ww2-map .tlabel { font-size: calc(6.5px * var(--lscale, 1)) !important; }
                         #ww2-map .slabel { font-size: calc(5.5px * var(--lscale, 1)) !important; }
                         #ww2-map .clabel { font-size: calc(5px * var(--lscale, 1)) !important; }
                         #ww2-map .vc { font-size: calc(9px * var(--lscale, 1)) !important; }
-                        #ww2-map .fi { font-size: calc(7px * var(--lscale, 1)) !important; }
                       `}</style>
-                      <div style={{ position: 'absolute', inset: 0 }} dangerouslySetInnerHTML={{ __html: svgContent }} />
+                      <div style={{ position: 'absolute', inset: 0 }} dangerouslySetInnerHTML={svgHtml} />
                       {/* React-managed overlay: units, arrows, battle marks (never vanish) */}
                       <svg viewBox="0 0 1400 760" preserveAspectRatio="xMidYMid meet"
                         style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}>
-                        {game && <MapOverlay anchors={anchors} game={game} labelScale={labelScale} />}
+                        {game && <MapOverlay anchors={anchors} game={game} labelScale={labelScale} detailed={detail === 'near'} />}
                       </svg>
                     </div>
                   ) : (
@@ -202,7 +200,7 @@ function topBtn(bg: string, border: string, color: string): React.CSSProperties 
 }
 
 // ── React SVG overlay: unit chips, movement arrows, battle marks ───────────────
-function MapOverlay({ anchors, game, labelScale = 1 }: { anchors: Anchors; game: GameState; labelScale?: number }) {
+function MapOverlay({ anchors, game, labelScale = 1, detailed }: { anchors: Anchors; game: GameState; labelScale?: number; detailed: boolean }) {
   const CHIP_W = 21, CHIP_H = 7.5, GAP = 1
 
   const arrows = game.revealedArrows
@@ -266,17 +264,25 @@ function MapOverlay({ anchors, game, labelScale = 1 }: { anchors: Anchors; game:
       {chipsByZone.map(({ zoneId, chips }) => {
         const a = anchors[zoneId]; if (!a) return null
         const [cx, cy] = a
-        const startY = cy - (chips.length * (CHIP_H + GAP)) / 2
+        const totals = new Map<Nation, number>()
+        for (const c of chips) totals.set(c.nation, (totals.get(c.nation) ?? 0) + c.count)
+        const items = detailed
+          ? chips.map(c => ({ nation: c.nation, text: `${c.count} ${UNIT_SHORT[c.unit] ?? c.unit.slice(0, 3).toUpperCase()}` }))
+          : [...totals].map(([nation, n]) => ({ nation, text: String(n) }))
+        const w = detailed ? CHIP_W : 12
+        const cols = !detailed ? items.length : items.length <= 2 ? 1 : items.length <= 6 ? 2 : 3
         return (
           <g key={`u-${zoneId}`} transform={`translate(${cx} ${cy}) scale(${labelScale}) translate(${-cx} ${-cy})`}>
-            {chips.map((chip, i) => {
-              const y = startY + i * (CHIP_H + GAP)
-              const color = NATION_COLORS[chip.nation] ?? '#a2a2a2'
-              const code = UNIT_SHORT[chip.unit] ?? chip.unit.slice(0, 3).toUpperCase()
+            {items.map((item, i) => {
+              const row = Math.floor(i / cols)
+              const inRow = Math.min(cols, items.length - row * cols)
+              const x = cx + (i % cols - (inRow - 1) / 2) * (w + GAP)
+              const y = cy + 1 + row * (CHIP_H + GAP)
+              const color = NATION_COLORS[item.nation] ?? '#a2a2a2'
               return (
                 <g key={i}>
-                  <rect x={cx - CHIP_W / 2} y={y} width={CHIP_W} height={CHIP_H} rx={1.5} fill={color} stroke="#000" strokeWidth={0.4} opacity={0.95} />
-                  <text x={cx} y={y + CHIP_H - 2} textAnchor="middle" fontSize={5} fontWeight="bold" fill="#fff" fontFamily="sans-serif">{chip.count} {code}</text>
+                  <rect x={x - w / 2} y={y} width={w} height={CHIP_H} rx={1.5} fill={color} stroke="#f5f0dc" strokeWidth={0.45} />
+                  <text x={x} y={y + CHIP_H - (detailed ? 2 : 1.7)} textAnchor="middle" fontSize={detailed ? 5 : 6} fontWeight="bold" fill="#fff" fontFamily="sans-serif">{item.text}</text>
                 </g>
               )
             })}

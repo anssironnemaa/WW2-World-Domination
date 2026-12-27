@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch'
 import { ZoomControls } from '../common/ZoomControls'
 import { useGameStore, NATION_COLORS } from '../../store/gameStore'
 import { roundToDate } from '../../data/calendar'
 import { ADJACENCY, ZONE_KIND } from '../../data/adjacency'
+import { paintOwnership } from '../map/paint-map'
 import type { Nation } from '../../data/types'
 
 const isRealNation = (n: string) => n !== 'Neutral' && n !== 'None'
@@ -24,8 +25,12 @@ export function WarRoomPanel({ onClose }: { onClose: () => void }) {
   const [svgContent, setSvgContent] = useState<string | null>(null)
   const [idx, setIdx] = useState(Math.max(0, history.length - 1))
   const [playing, setPlaying] = useState(false)
+  const [zoomedIn, setZoomedIn] = useState(false)
 
   useEffect(() => { fetch('/worldmap.svg').then(r => r.text()).then(setSvgContent) }, [])
+
+  // A stable object: React re-parses the whole SVG whenever this identity changes.
+  const svgHtml = useMemo(() => ({ __html: svgContent ?? '' }), [svgContent])
 
   // Auto-advance for the "dynamic" playback feel
   useEffect(() => {
@@ -52,17 +57,10 @@ export function WarRoomPanel({ onClose }: { onClose: () => void }) {
     const add = (el: SVGElement) => { el.classList.add('wr-overlay'); (el as SVGElement).style.pointerEvents = 'none'; svg.appendChild(el) }
 
     // Ownership recolor + front flags
+    const changedHands = (tid: string) => !!prev?.ownership[tid] && prev.ownership[tid] !== snap.ownership[tid]
+    paintOwnership(svg, id => snap.ownership[id] as Nation | undefined ?? game.territories[id]?.owner, changedHands)
     for (const [tid, owner] of Object.entries(snap.ownership)) {
-      const color = NATION_COLORS[owner as Nation] ?? NATION_COLORS['Neutral']
-      const changed = prev && prev.ownership[tid] && prev.ownership[tid] !== owner
-      svg.querySelectorAll<SVGElement>(`[data-id="${tid}"]`).forEach(el => {
-        el.style.fill = color
-        // Underlay copies close the gaps between territories — their stroke IS
-        // their expansion, so it must stay the fill colour, never the border.
-        if (el.classList.contains('underlay')) { el.style.stroke = color; return }
-        el.style.stroke = changed ? '#ffe066' : '#0a0a0a'; el.style.strokeWidth = changed ? '2' : '0.7'
-      })
-      if (changed) {
+      if (changedHands(tid)) {
         const a = anchor(tid); if (!a) continue
         const g = document.createElementNS(SVGNS, 'g')
         const pole = document.createElementNS(SVGNS, 'line')
@@ -149,7 +147,7 @@ export function WarRoomPanel({ onClose }: { onClose: () => void }) {
       const head = document.createElementNS(SVGNS, 'polygon'); head.setAttribute('points', `${dx},${dy} ${dx - ah * Math.cos(ang - 0.42)},${dy - ah * Math.sin(ang - 0.42)} ${dx - ah * Math.cos(ang + 0.42)},${dy - ah * Math.sin(ang + 0.42)}`); head.setAttribute('fill', color); head.setAttribute('stroke', '#000'); head.setAttribute('stroke-width', '0.5'); g.appendChild(head)
       add(g)
     })
-  }, [snap, prev, svgContent, idx])
+  }, [snap, prev, svgContent, idx, game.territories])
 
   // Conquests this round for the caption
   const shifts = snap && prev
@@ -176,11 +174,12 @@ export function WarRoomPanel({ onClose }: { onClose: () => void }) {
           {/* Map — zoomable / pannable so you can study the front up close */}
           <div style={{ flex: 1, position: 'relative', overflow: 'hidden', background: '#12202c' }}>
             {svgContent
-              ? <TransformWrapper initialScale={1} minScale={0.6} maxScale={7} wheel={{ step: 0.12 }} panning={{ velocityDisabled: true }} doubleClick={{ mode: 'reset' }}>
+              ? <TransformWrapper initialScale={1} minScale={0.6} maxScale={7} wheel={{ step: 0.12 }} panning={{ velocityDisabled: true }} doubleClick={{ mode: 'reset' }}
+                  onTransform={(ref: { state: { scale: number } }) => setZoomedIn(ref.state.scale >= 1.7)}>
                   {({ zoomIn, zoomOut, resetTransform }) => (
                     <>
                       <TransformComponent wrapperStyle={{ width: '100%', height: '100%' }} contentStyle={{ width: '100%', height: '100%' }}>
-                        <div ref={containerRef} style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', filter: 'sepia(0.15) saturate(1.05)' }} dangerouslySetInnerHTML={{ __html: svgContent }} />
+                        <div ref={containerRef} data-detail={zoomedIn ? 'near' : 'far'} style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', filter: 'sepia(0.15) saturate(1.05)' }} dangerouslySetInnerHTML={svgHtml} />
                       </TransformComponent>
                       <ZoomControls zoomIn={() => zoomIn()} zoomOut={() => zoomOut()} reset={() => resetTransform()} size="lg" />
                     </>

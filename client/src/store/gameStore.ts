@@ -95,30 +95,30 @@ function buildLocationMap(): Record<string, string> {
   map['Saksa (lento)'] = 't24'
   map['Itämeri'] = 'sz_6'
   map['Pohjanmeri'] = 'sz_7'
-  map['Moskova / Kiova'] = 't41'
-  map['Leningrad'] = 't38'
-  map['Kaukasus'] = 't42'
-  map['Siperia'] = 't44'
-  map['Moskova (lento)'] = 't41'
+  map['Moskova / Kiova'] = 't39'
+  map['Leningrad'] = 't36'
+  map['Kaukasus'] = 't40'
+  map['Siperia'] = 't42'
+  map['Moskova (lento)'] = 't39'
   map['Lontoo'] = 't15'
-  map['Egypti'] = 't48'
-  map['Intia'] = 't57'
+  map['Egypti'] = 't47'
+  map['Intia'] = 't56'
   map['Lontoo (lento)'] = 't15'
   map['Kotilaivasto'] = 'sz_7'
   map['Välimeri'] = 'sz_8'
   map['Intian valtameri'] = 'sz_12'
   map['Pariisi'] = 't17'
   map['Etelä-Ranska'] = 't18'
-  map['Pohjois-Afrikka'] = 't46'
+  map['Pohjois-Afrikka'] = 't45'
   map['Pariisi (lento)'] = 't17'
-  map['Pohjois-Italia'] = 't55'
-  map['Rooma'] = 't56'
-  map['Libya'] = 't47'
-  map['Rooma (lento)'] = 't56'
-  map['Tokio'] = 't66'
-  map['Mantšuria'] = 't64'
-  map['Korea'] = 't65'
-  map['Tokio (lento)'] = 't66'
+  map['Pohjois-Italia'] = 't54'
+  map['Rooma'] = 't55'
+  map['Libya'] = 't46'
+  map['Rooma (lento)'] = 't55'
+  map['Tokio'] = 't65'
+  map['Mantšuria'] = 't63'
+  map['Korea'] = 't64'
+  map['Tokio (lento)'] = 't65'
   map['Tyynimeri'] = 'sz_17'
   map['Itärannikko'] = 't1'
   map['Länsirannikko'] = 't3'
@@ -160,7 +160,9 @@ function placeStartingUnits(
   for (const [nationStr, locations] of Object.entries(STARTING_FORCES)) {
     const nation = nationStr as Nation
     for (const [location, stacks] of Object.entries(locations)) {
-      const zoneId = locMap[location]
+      // The source sheet puts both the US and Japanese fleets in "the Pacific";
+      // Japan's belongs in home waters, not beside Pearl Harbor.
+      const zoneId = nation === 'Japan' && location === 'Tyynimeri' ? 'sz_18' : locMap[location]
       if (!zoneId) continue
 
       const zone = territories[zoneId] ?? seaZones[zoneId]
@@ -172,6 +174,16 @@ function placeStartingUnits(
       }
     }
   }
+}
+
+// Guam and the Philippines used to share the id t6, so older saves hold one
+// "Guam" zone and no Manila. Give the Philippines its data back and add Guam.
+function restoreLostTerritories(state: GameState): void {
+  const fresh = initTerritories()
+  const old = state.territories.t6
+  if (state.territories.t70 || !old) return
+  state.territories.t6 = { ...fresh.t6, owner: old.owner, units: old.units, factoryDamage: old.factoryDamage, hasFactory: old.hasFactory }
+  state.territories.t70 = fresh.t70
 }
 
 const PHASE_ORDER: Phase[] = ['diplomacy', 'purchase', 'orders', 'reveal', 'battle', 'income']
@@ -392,6 +404,7 @@ export const useGameStore = create<GameStore>()(
       // Back-fill fields added after older saves were written.
       if (!state.warRequests) state.warRequests = []
       for (const p of Object.values(state.players)) if (p.factoriesBuilt == null) p.factoriesBuilt = 0
+      restoreLostTerritories(state)
       set(s => { s.game = state; s.selectedZoneId = null; s.orderingNation = null; s.pendingMove = null; s.moveMessage = null })
       return true
     },
